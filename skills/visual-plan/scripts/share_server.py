@@ -1,4 +1,4 @@
-# Static file server used by share-https:  python share_server.py <port> <root folder>
+# Static file server used by share-https:  python share_server.py <port> <root folder> [marker file name, default .shared-at]
 # Binds to 127.0.0.1 only; `tailscale serve` is what makes it reachable (inside your tailnet).
 # What it does:
 #   1. text files (js, css, html, json, svg, ...) are gzip-compressed when the browser accepts it (memory cache keyed by size+mtime)
@@ -13,6 +13,7 @@ import sys, os, re, gzip, shutil, time, functools, threading, http.server as h, 
 COMPRESS = {'.js', '.mjs', '.css', '.html', '.htm', '.json', '.svg', '.txt', '.map', '.wasm', '.xml', '.webmanifest'}
 HASHED = re.compile(r'[-.][A-Za-z0-9_]{8,}\.[a-z0-9]+$')
 _cache, _lock = {}, threading.Lock()
+MARK = sys.argv[3] if len(sys.argv) > 3 else '.shared-at'
 
 
 class Handler(h.SimpleHTTPRequestHandler):
@@ -31,7 +32,7 @@ class Handler(h.SimpleHTTPRequestHandler):
         if first is None:
             return True
         top = os.path.join(root, first)
-        if os.path.islink(top) or not os.path.isfile(os.path.join(top, '.shared-at')):
+        if os.path.islink(top) or not os.path.isfile(os.path.join(top, MARK)):
             return True
         try:
             if time.time() > float(open(os.path.join(top, '.expires-at')).read().strip()):

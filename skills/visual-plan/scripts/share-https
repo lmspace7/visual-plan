@@ -49,14 +49,6 @@ def find_tailscale():
 
 
 TS = find_tailscale()
-# fallback server when share_server.py is missing (the stock server, bigger listen queue, no listing)
-SERVE = ("import sys,functools,http.server as h\n"
-         "class H(h.SimpleHTTPRequestHandler):\n"
-         "  def list_directory(self,p): self.send_error(404); return None\n"
-         "class S(h.ThreadingHTTPServer): request_queue_size=128; daemon_threads=True\n"
-         "S(('127.0.0.1',int(sys.argv[1])),functools.partial(H,directory=sys.argv[2])).serve_forever()\n")
-
-
 def up():
     try:
         socket.create_connection(("127.0.0.1", PORT), 1).close()
@@ -157,11 +149,8 @@ def classify(conf):
 
 
 def ensure(host):
-    os.makedirs(ROOT, mode=0o700, exist_ok=True)
-    try:
-        os.chmod(ROOT, 0o700)
-    except OSError:
-        pass
+    if not os.path.isdir(ROOT):  # permissions are changed only on a folder we create; an existing one is left as it is
+        os.makedirs(ROOT, mode=0o700)
     sweep()
     kind, why = classify(serve_conf())
     if kind == "funnel":
@@ -173,7 +162,9 @@ def ensure(host):
     if not up():
         log = open(LOG, "ab")
         srv = os.path.join(os.path.dirname(os.path.abspath(__file__)), "share_server.py")
-        args = [sys.executable, srv, str(PORT), ROOT] if os.path.exists(srv) else [sys.executable, "-c", SERVE, str(PORT), ROOT]
+        if not os.path.isfile(srv):
+            sys.exit("error: share_server.py is missing next to share-https; reinstall the skill")
+        args = [sys.executable, srv, str(PORT), ROOT, MARK]  # the server must use the same marker name
         pr = subprocess.Popen(args, stdout=log, stderr=log, stdin=subprocess.DEVNULL, **detach_kw())
         try:
             with open(os.path.join(ROOT, PIDFILE), "w") as f:
@@ -193,6 +184,18 @@ def ensure(host):
     return host
 
 
+def pid_cmdline(pid):
+    """command line of a process ('' if unknown)"""
+    try:
+        if WIN:
+            out = run(["wmic", "process", "where", f"processid={pid}", "get", "commandline"]).stdout
+        else:
+            out = run(["ps", "-p", str(pid), "-o", "command="]).stdout
+        return out or ""
+    except OSError:
+        return ""
+
+
 def cmd_off():
     """undo what we turned on: our serve entry (only if it is ours) and our local server (pid file)"""
     kind = None
@@ -203,7 +206,7 @@ def cmd_off():
             print(e, file=sys.stderr)
             kind = "unknown"
     if kind == "ours":
-        r = run([TS, "serve", "--https=443", "off"])
+        r = run([TS, "serve", "--https=443", "--set-path=/", "off"])  # only our root entry, other paths on 443 stay
         print("tailscale serve entry removed" if not r.returncode else "could not remove the serve entry: " + (r.stderr or r.stdout).strip())
     elif kind == "conflict":
         print("port 443 root belongs to something else; left untouched")
@@ -212,10 +215,13 @@ def cmd_off():
     pf = os.path.join(ROOT, PIDFILE)
     try:
         pid = int(open(pf).read().strip())
-        if up():
+        cmd = pid_cmdline(pid)
+        if up() and "share_server.py" in cmd:
             os.kill(pid, 15)
             print("local share server stopped (pid %d)" % pid)
-        os.remove(pf)
+            os.remove(pf)
+        else:
+            print("pid file does not point to our share_server.py (%s); nothing stopped" % (cmd.strip()[:60] or "process not found"))
     except (OSError, ValueError):
         print("no local server pid recorded" if not up() else "a server is listening on the port but was not started by this script; left running")
 
@@ -293,6 +299,12 @@ def main():
         return cmd_off()
     if a.min is not None and not (a.min >= 1):
         sys.exit("refused: --min must be 1 or more (minutes)")
+    if a.src and not a.ensure and not a.can:  # check the source before anything is started or changed
+        if not NAME_RE.match(a.name):
+            sys.exit("refused: --name may contain only letters, digits, - and _")
+        if not os.path.exists(a.src):
+            sys.exit("error: not found: " + a.src)
+        check_source(a.src)
     state, info = ts_state()
     if a.can:
         print({"ok": "ok: tailscale ready (" + info + ")", "none": "none: " + info, "broken": "broken: " + info}[state])
@@ -307,11 +319,6 @@ def main():
     if a.ensure or not a.src:
         print(f"https://{host}/")
         return
-    if not NAME_RE.match(a.name):
-        sys.exit("refused: --name may contain only letters, digits, - and _")
-    if not os.path.exists(a.src):
-        sys.exit("error: not found: " + a.src)
-    check_source(a.src)
     tok = f"{a.name}-{secrets.token_hex(6)}"
     dst = os.path.join(ROOT, tok)
     if os.path.isdir(a.src):

@@ -25,7 +25,7 @@ python3 scripts/share-https --off                       # undo it: remove our se
 
 - First use on a machine turns on a local server and a `tailscale serve` entry on https port 443 that stay until `--off`. If port 443 root is already used by something else the script exits with code 4 and touches nothing. If `tailscale serve status` cannot be read, it stops (it cannot rule out funnel).
 - Only a page folder is accepted: it must contain `index.html`, must not contain `.git`, and must not be the home folder or above.
-- The share root should be a dedicated folder (default `~/share`, mode 700): only sub-folders created by this script (they carry `.shared-at`) and not yet expired (`.expires-at`) are served; loose files in the root are a 404. `--min` takes 1 to 240.
+- The share root should be a dedicated folder (default `~/share`; created with mode 700 only if it did not exist, an existing folder keeps its permissions and only the shared sub-folders are 700): only sub-folders created by this script (they carry `.shared-at`) and not yet expired (`.expires-at`) are served; loose files in the root are a 404. `--min` takes 1 to 240.
 - The page folder is copied into the share root (default `~/share`) under `<name>-<random>`; the random part is the only secret, so do not paste links where strangers can read them.
 - Dotfiles and dot-folders (`.git`, `.env`, ...) and symlinks are not copied. The server never lists folders and never serves dotfiles or anything outside the root.
 - `--min` is capped at 240 minutes; the page is deleted then (a background process; also swept the next time the server starts). A file `.shared-at` with the creation time is written into each shared folder so an outside cleaner can measure the age.
