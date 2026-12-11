@@ -1,0 +1,190 @@
+<!doctype html><html lang="{{LANG}}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Title — at a glance</title>
+<!--
+visual-plan page template. Copy it, keep only the blocks you need, delete the rest, fill in the text.
+Replace {{LANG}} above with the page language code (en, ko, ...). Write every visible text in the user's language,
+including the STR object in the script at the bottom (button label, messages, result headings).
+Blocks: 1 header  2 decision cards  3 before/after  4 diagram  5 number bars  6 steps  7 file map  8 scope (do / defer)
+        9 pick cards (choose between pictures/videos: the checkbox sits right under the picture)
+        10 questions (no pictures) + "Copy result" button.
+Rules: no paragraphs / one idea per card, two lines max / no horizontal scroll at 390px width / images live in img/ /
+       choosing between pictures always uses block 9, never a list of options at the bottom.
+-->
+<style>
+:root{--ink:#1d2430;--soft:#5b6575;--line:#d9dee6;--bg:#f6f7f9;--ok:#1f9d55;--bad:#d64545;--acc:#2f6fed;--warn:#c98a00}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI","Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif;color:var(--ink);background:#fff;word-break:keep-all;overflow-wrap:anywhere;line-height:1.5}
+.wrap{max-width:820px;margin:0 auto;padding:18px 16px 16px}
+h1{font-size:22px;margin:6px 0 4px;text-wrap:balance}h2{font-size:17px;margin:30px 0 10px;padding-top:8px;border-top:1px solid var(--line)}
+.sub{color:var(--soft);font-size:13px}.changed{display:inline-block;background:#fff6dd;border:1px solid #f0d58a;border-radius:8px;padding:3px 8px;font-size:12px;margin-top:6px}
+/* 1 header */
+.hero{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--bg);border-radius:14px;padding:14px;margin:14px 0}
+.num{font-size:30px;font-weight:800;color:var(--acc);background:#fff;border:2px solid var(--acc);border-radius:12px;padding:2px 12px}
+.arrow{font-size:22px;color:var(--soft)}.chip{background:#fff;border:1px solid var(--line);border-radius:999px;padding:5px 10px;font-size:13px}
+/* 2 decision cards */
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px}
+.card{border:1px solid var(--line);border-radius:12px;padding:10px;background:#fff}.card.hard{border-color:var(--bad);border-width:2px}
+.card b{display:block;font-size:14px;margin-bottom:4px}.card .ex{font-size:12px;color:var(--soft)}
+.k{display:inline-block;background:var(--acc);color:#fff;border-radius:6px;font-size:11px;padding:1px 6px;margin-right:4px;vertical-align:1px}
+.tag{display:inline-block;font-size:11px;border-radius:6px;padding:1px 6px;margin-left:4px;background:#fde8e8;color:var(--bad)}
+/* 3 before / after */
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0 18px}.pair.three{grid-template-columns:1fr 1fr 1fr}
+.pair figure{margin:0;background:var(--bg);border-radius:10px;padding:6px;text-align:center}
+.pair img{width:100%;border-radius:6px;border:1px solid var(--line);display:block}
+.pair figcaption{font-size:13px;font-weight:700;margin-top:4px}
+/* 4 diagram */
+.diagram{background:var(--bg);border-radius:12px;padding:10px;overflow:hidden}.diagram svg{width:100%;height:auto;display:block}
+/* 5 number bars */
+.bars{display:grid;gap:8px}.bar{display:grid;grid-template-columns:86px 1fr 70px;align-items:center;gap:8px;font-size:13px}
+.track{height:16px;background:#eef0f3;border-radius:8px;overflow:hidden}.fill{height:100%;border-radius:8px}
+/* 6 steps */
+.steps{display:flex;flex-direction:column;gap:6px}.step{display:flex;gap:10px;align-items:center;font-size:14px}
+.dot{width:26px;height:26px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:800;color:#fff;flex:none}
+.done{background:var(--ok)}.now{background:var(--acc)}.todo{background:#b7bec9}
+/* 7 file map */
+.files{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;background:var(--bg);border-radius:10px;padding:10px;line-height:1.7}
+.files .n{color:var(--ok)}.files .m{color:var(--warn)}.files .d{color:var(--bad);text-decoration:line-through}.files .why{font-family:inherit;color:var(--soft)}
+/* 8 scope */
+.scope{display:grid;grid-template-columns:1fr 1fr;gap:8px}.scope div{border-radius:12px;padding:10px;font-size:13px}
+.scope .in{background:#e9f7ef}.scope .out{background:#f1f2f4}.scope b{display:block;margin-bottom:4px}.scope ul{margin:0;padding-left:18px}
+/* 10 questions */
+.q{border:1px solid var(--line);border-radius:12px;padding:10px;margin-bottom:10px}.q>b{display:block;margin-bottom:6px}
+.q label{display:flex;gap:8px;align-items:flex-start;padding:6px 0;font-size:14px}.q label input{margin-top:4px;width:18px;height:18px;flex:none}
+.q label small{display:block;color:var(--soft);font-size:12px}.q textarea{width:100%;min-height:44px;margin-top:4px;font-size:14px;border:1px solid var(--line);border-radius:8px;padding:6px}
+/* 9 pick cards: one option = one card (picture/video + checkbox right below + note) */
+.pickset{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin:8px 0 18px}
+.pc{border:1px solid var(--line);border-radius:12px;padding:6px;background:#fff;display:flex;flex-direction:column;gap:4px}
+.pc.on{border:2px solid var(--acc);background:#f3f7ff}
+.pc img,.pc video{width:100%;border-radius:8px;display:block;background:#000}.pc .cap{font-size:13px;font-weight:700}.pc .cap small{display:block;font-weight:400;color:var(--soft);font-size:11px}
+.pc .scene{font-size:11px;color:var(--soft);margin-top:2px}
+.pc label{display:flex;gap:6px;align-items:center;font-size:13px;padding:3px 0}.pc label input{width:20px;height:20px;flex:none}
+.pc textarea{width:100%;min-height:34px;font-size:13px;border:1px solid var(--line);border-radius:8px;padding:4px}
+@media (max-width:420px){.scope{grid-template-columns:1fr}.bar{grid-template-columns:70px 1fr 62px}}
+</style></head><body><div class="wrap">
+
+<!-- 1 header: one-line conclusion + key numbers. When versions pile up, keep one .changed line -->
+<h1>One line: what is being decided</h1>
+<div class="sub">Project · date</div>
+<div class="changed">Changed since the previous version: (delete on the first version)</div>
+<div class="hero"><span class="chip">Now</span><span class="arrow">→</span><span class="num">Key number</span><span class="arrow">→</span><span class="chip">After</span></div>
+
+<!-- 2 decision cards: hard-to-reverse ones get class="card hard" + a tag -->
+<h2>Decided · hard-to-reverse first</h2>
+<div class="cards">
+<div class="card hard"><b><span class="k">1</span>Store data as X<span class="tag">hard to reverse</span></b><div class="ex">Example with a number</div></div>
+<div class="card"><b><span class="k">2</span>One line</b><div class="ex">One grey example line</div></div>
+</div>
+
+<!-- 3 before / after: same-width screenshots. Three of them: class="pair three" -->
+<h2>Real screens — left now, right after</h2>
+<div class="pair"><figure><img src="img/before.png" alt="Now"><figcaption>Now</figcaption></figure><figure><img src="img/after.png" alt="After"><figcaption>After</figcaption></figure></div>
+
+<!-- 4 diagram: at most 7 boxes. Only change the coordinates. viewBox 600 shrinks to ~340px on a phone, so keep text at 22+ -->
+<h2>Flow</h2>
+<div class="diagram"><svg viewBox="0 0 600 120" role="img" aria-label="Flow diagram">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#5b6575"/></marker></defs>
+<g font-size="24" text-anchor="middle" font-family="inherit">
+<rect x="10" y="35" width="160" height="50" rx="10" fill="#fff" stroke="#2f6fed" stroke-width="2"/><text x="90" y="69">Client</text>
+<rect x="220" y="35" width="160" height="50" rx="10" fill="#fff" stroke="#2f6fed" stroke-width="2"/><text x="300" y="69">Server</text>
+<rect x="430" y="35" width="160" height="50" rx="10" fill="#fff" stroke="#2f6fed" stroke-width="2"/><text x="510" y="69">Storage</text>
+<line x1="170" y1="60" x2="218" y2="60" stroke="#5b6575" stroke-width="2" marker-end="url(#ar)"/><line x1="380" y1="60" x2="428" y2="60" stroke="#5b6575" stroke-width="2" marker-end="url(#ar)"/>
+<text x="195" y="28" font-size="19" fill="#5b6575">send</text><text x="405" y="28" font-size="19" fill="#5b6575">write</text>
+</g></svg></div>
+
+<!-- 5 number bars: width % = value / max. bad = var(--bad), good = var(--ok) -->
+<h2>Measured</h2>
+<div class="bars">
+<div class="bar"><span>Item A</span><div class="track"><div class="fill" style="width:80%;background:var(--bad)"></div></div><span>80% → 0</span></div>
+<div class="bar"><span>Item B</span><div class="track"><div class="fill" style="width:100%;background:var(--ok)"></div></div><span>0 failures</span></div>
+</div>
+<div class="sub" style="margin-top:6px">What measured it (tool name, scope) in one line</div>
+
+<!-- 6 steps: done / now / todo -->
+<h2>Order</h2>
+<div class="steps">
+<div class="step"><span class="dot done">1</span>Finished step</div>
+<div class="step"><span class="dot now">2</span>Current step</div>
+<div class="step"><span class="dot todo">3</span>Remaining step</div>
+</div>
+
+<!-- 7 file map: n new · m changed · d removed -->
+<h2>Files that change</h2>
+<div class="files">
+<span class="n">+ src/new-file.ts</span> <span class="why">— why, one line</span><br>
+<span class="m">~ src/changed.ts</span> <span class="why">— why, one line</span><br>
+<span class="d">− src/old.ts</span> <span class="why">— why, one line</span>
+</div>
+
+<!-- 8 scope: do / defer -->
+<h2>In this round / deferred</h2>
+<div class="scope"><div class="in"><b>Doing</b><ul><li>One line</li></ul></div><div class="out"><b>Deferred</b><ul><li>One line — until when</li></ul></div></div>
+
+<!-- 9 pick cards: for choosing between pictures/videos. data-q = what is asked (the line name in the result), each card has data-v = option name.
+     If one option shows several scenes, stack them inside one card instead of scattering sections. If a card has several checkboxes, use "option · use" as the value -->
+<h2>Pick — tick the cards you like</h2>
+<div class="pickset q" data-q="Options">
+<div class="pc" data-v="Option A"><img src="img/a.png" alt="Option A"><div class="cap">Option A<small>One-line description</small></div>
+<label><input type="checkbox" value="Option A">This one</label><textarea data-for="Option A" placeholder="Note on A"></textarea></div>
+<div class="pc" data-v="Option B"><img src="img/b.png" alt="Option B"><div class="cap">Option B<small>One-line description</small></div>
+<label><input type="checkbox" value="Option B">This one</label><textarea data-for="Option B" placeholder="Note on B"></textarea></div>
+</div>
+
+<!-- 10 questions (no pictures): 2-4 questions. data-q = question name, checkbox value = option name (several can be ticked = mixing allowed) -->
+<h2>To decide</h2>
+<div class="q" data-q="Question 1">
+<b>1. One-line question?</b>
+<label><input type="checkbox" value="Option X"><span>Option X (recommended)<small>What you gain and what you lose, one line</small></span></label>
+<label><input type="checkbox" value="Option Y"><span>Option Y<small>One line</small></span></label>
+<textarea placeholder="Note (how to mix, what to change)"></textarea>
+</div>
+<div class="q" data-q="Overall">
+<b>Overall note</b><textarea placeholder="Overall note"></textarea>
+</div>
+
+</div>
+<!-- Copy-result button. Built to work on phones: it selects the text first and uses execCommand('copy') inside the tap,
+     falls back to the Clipboard API, and if both fail the result stays in a selected text box (long-press to copy). -->
+<style>
+#pick-copy{position:sticky;bottom:0;background:#fff;border-top:1px solid #dde1e7;padding:10px 12px;margin:16px 0 0}
+#pick-copy button{width:100%;padding:14px;font-size:16px;border:0;border-radius:10px;background:#2f6fec;color:#fff}
+#pick-copy textarea{display:none;width:100%;box-sizing:border-box;min-height:120px;margin-top:8px;font-size:14px;border:1px solid #dde1e7;border-radius:8px}
+#pick-copy .msg{font-size:14px;color:#1d7a3a;margin-top:6px;min-height:1em}
+#pick-copy .msg[data-state="manual"]{color:#b86e00}
+</style>
+<div id="pick-copy"><button type="button" id="pick-copy-btn">Copy result</button><div class="msg" id="pick-copy-msg"></div><textarea id="pick-copy-text" readonly></textarea></div>
+<script>
+// Translate these strings into the page language.
+var STR={
+  button:'Copy result',
+  copied:'Copied. Paste it into the chat.',
+  manual:'Copy failed here. Long-press the text below, select all, copy it, and paste it into the chat.',
+  resultSuffix:' - my choices',
+  none:'nothing picked',
+  note:'note'
+};
+document.getElementById('pick-copy-btn').textContent=STR.button;
+function pickCopy(text){
+  var ta=document.getElementById('pick-copy-text'), msg=document.getElementById('pick-copy-msg');
+  ta.value=text; ta.style.display='block';
+  ta.removeAttribute('readonly'); ta.focus(); ta.select(); ta.setSelectionRange(0,text.length); ta.setAttribute('readonly','');
+  var ok=false; try{ok=document.execCommand('copy');}catch(e){}
+  function show(done){msg.textContent=done?STR.copied:STR.manual; msg.setAttribute('data-state',done?'ok':'manual');}
+  show(ok);
+  if(!ok && navigator.clipboard && window.isSecureContext){navigator.clipboard.writeText(text).then(function(){show(true);},function(){});}
+  return ok;
+}
+// ticks and notes -> one block of text: page title + "question: picks" lines + notes
+function pickResultText(){
+  var out=[document.title.replace(/ — .*/,'')+STR.resultSuffix];
+  document.querySelectorAll('.q').forEach(function(q){
+    var picked=[].map.call(q.querySelectorAll('input:checked'),function(i){return i.value;});
+    if(q.querySelector('input[type=checkbox]')) out.push(q.dataset.q+': '+(picked.length?picked.join(' + '):STR.none));
+    // notes per box (pick cards: data-for = option name)
+    q.querySelectorAll('textarea').forEach(function(t){ if(t.value.trim()) out.push(q.dataset.q+(t.dataset['for']?' · '+t.dataset['for']:'')+' '+STR.note+': '+t.value.trim()); });
+  });
+  return out.join('\n');
+}
+document.getElementById('pick-copy-btn').addEventListener('click',function(){pickCopy(pickResultText());});
+// pick cards: highlight the border when ticked
+document.querySelectorAll('.pc input[type=checkbox]').forEach(function(i){i.addEventListener('change',function(){var c=i.closest('.pc');c.classList.toggle('on',!!c.querySelector('input:checked'));});});
+</script>
+</body></html>

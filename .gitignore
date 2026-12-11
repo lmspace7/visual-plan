@@ -1,0 +1,8 @@
+dist/
+.tmp/
+docs/design/
+.DS_Store
+__pycache__/
+*.pyc
+# personal words for tools/leak-check.sh (one regex per line); never commit
+.leak-local

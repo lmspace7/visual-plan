@@ -1,0 +1,348 @@
+#!/usr/bin/env python3
+# share-https: share a page folder as an https link that works inside your Tailscale tailnet.
+# Why https: phones treat http://100.x addresses as insecure contexts and block the clipboard,
+#            so a "copy result" button would break. tailscale serve gives a real https address.
+# How: a small static server listens on 127.0.0.1:<port> (share_server.py); `tailscale serve`
+#      proxies https://<your machine name on the tailnet>/ to it. Never expose it with `tailscale funnel`.
+# Windows: call it as `python share-https ...` (the shebang is for macOS/Linux).
+#
+#   share-https <folder|file> [--name NAME] [--min MINUTES]   copy into the share root, print the https URL
+#   share-https --can                                         check only (starts nothing): exit 0 ok, 3 not available, 1 installed but broken
+#   share-https --ensure                                      make sure server + tailscale serve are up, print the base URL
+#   share-https --rm <folder name>                            remove one shared page
+#   share-https --off                                         undo what this script turned on: our `tailscale serve` entry and our local server
+#
+# Exit codes: 0 ok · 1 error / tailscale broken / refused · 3 tailscale not available · 4 port 443 root is already used by something else (left untouched)
+#
+# Settings (environment variables; defaults shown):
+#   VP_SHARE_ROOT=~/share   VP_SHARE_PORT=8890   VP_SHARE_MAX_MIN=240   VP_SHARE_MARK=.shared-at
+#   VP_SHARE_LOG=~/share-server.log   VP_TAILSCALE=<path to the tailscale binary>
+# --min must be 1 or more and is capped at VP_SHARE_MAX_MIN (default 240 = 4 hours); missing or larger means the cap.
+# Each shared folder gets a MARK file with the creation time (an outside cleaner can measure age from it) and an EXPIRES file;
+# the server only serves folders that have MARK and are not expired. Expired folders are swept whenever this script runs.
+# Use a dedicated share root: only sub-folders created by this script are served, loose files in the root are never served.
+import os, sys, json, re, shutil, secrets, subprocess, socket, time, argparse, platform
+
+HOME = os.path.expanduser("~")
+ROOT = os.path.abspath(os.path.expanduser(os.environ.get("VP_SHARE_ROOT") or os.path.join(HOME, "share")))
+PORT = int(os.environ.get("VP_SHARE_PORT") or 8890)
+MAX_MIN = float(os.environ.get("VP_SHARE_MAX_MIN") or 240)
+MARK = os.environ.get("VP_SHARE_MARK") or ".shared-at"
+EXPIRES = ".expires-at"
+PIDFILE = ".server.pid"
+LOG = os.environ.get("VP_SHARE_LOG") or os.path.join(HOME, "share-server.log")
+WIN = platform.system() == "Windows"
+NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
+
+
+def find_tailscale():
+    e = os.environ.get("VP_TAILSCALE")
+    if e:
+        return e
+    if WIN:
+        p = r"C:\Program Files\Tailscale\tailscale.exe"
+        return p if os.path.exists(p) else shutil.which("tailscale")
+    app = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+    if os.path.exists(app):
+        return app
+    return shutil.which("tailscale")
+
+
+TS = find_tailscale()
+# fallback server when share_server.py is missing (the stock server, bigger listen queue, no listing)
+SERVE = ("import sys,functools,http.server as h\n"
+         "class H(h.SimpleHTTPRequestHandler):\n"
+         "  def list_directory(self,p): self.send_error(404); return None\n"
+         "class S(h.ThreadingHTTPServer): request_queue_size=128; daemon_threads=True\n"
+         "S(('127.0.0.1',int(sys.argv[1])),functools.partial(H,directory=sys.argv[2])).serve_forever()\n")
+
+
+def up():
+    try:
+        socket.create_connection(("127.0.0.1", PORT), 1).close()
+        return True
+    except OSError:
+        return False
+
+
+def run(a, **k):
+    return subprocess.run(a, capture_output=True, text=True, encoding="utf-8", errors="replace", **k)
+
+
+def detach_kw():
+    if WIN:
+        return {"creationflags": 0x08000000 | 0x00000008}  # CREATE_NO_WINDOW | DETACHED_PROCESS
+    return {"start_new_session": True}
+
+
+def ts_state():
+    """('ok', host) | ('none', why) | ('broken', why)"""
+    if not TS:
+        return "none", "tailscale command not found"
+    try:
+        r = run([TS, "status", "--json"], timeout=15)
+    except FileNotFoundError:
+        return "none", "tailscale command not found"
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return "broken", f"cannot run tailscale: {e}"
+    if r.returncode:
+        return "broken", "tailscale status failed: " + (r.stderr or r.stdout).strip()[:200]
+    try:
+        d = json.loads(r.stdout)
+        host = d["Self"]["DNSName"].rstrip(".")
+    except (ValueError, KeyError, TypeError):
+        return "broken", "tailscale status gave no machine name (not logged in?)"
+    if d.get("BackendState") != "Running" or not host:
+        return "broken", f"tailscale is not running (state: {d.get('BackendState')})"
+    return "ok", host
+
+
+def sweep():
+    """remove shared folders older than the cap (a folder is ours only if it has MARK)"""
+    now = time.time()
+    try:
+        names = os.listdir(ROOT)
+    except OSError:
+        return
+    for n in names:
+        p = os.path.join(ROOT, n)
+        m = os.path.join(p, MARK)
+        if os.path.islink(p) or not os.path.isdir(p) or not os.path.isfile(m):
+            continue
+        try:
+            born = float(open(m).read().strip())
+        except (OSError, ValueError):
+            continue
+        try:
+            exp = float(open(os.path.join(p, EXPIRES)).read().strip())
+        except (OSError, ValueError):
+            exp = born + MAX_MIN * 60
+        if now > exp or now - born > MAX_MIN * 60 + 600:
+            shutil.rmtree(p, ignore_errors=True)
+
+
+def serve_conf():
+    """read `tailscale serve status --json`; refuse to go on if it cannot be read (fail closed)"""
+    r = run([TS, "serve", "status", "--json"])
+    try:
+        conf = json.loads(r.stdout)
+        if r.returncode or not isinstance(conf, dict):
+            raise ValueError
+    except ValueError:
+        sys.exit("error: cannot read `tailscale serve status --json`; stopping because the funnel / port 443 state is unknown. " + (r.stderr or "").strip()[:200])
+    return conf
+
+
+def classify(conf):
+    """('funnel', why) | ('ours', '') | ('conflict', what) | ('free', '')"""
+    if any(bool(v) for v in (conf.get("AllowFunnel") or {}).values()):
+        return "funnel", "tailscale funnel is on for this machine"
+    ours = f"http://127.0.0.1:{PORT}"
+    found = None
+    for hp, v in (conf.get("Web") or {}).items():
+        if not str(hp).endswith(":443"):
+            continue
+        h = ((v or {}).get("Handlers") or {}).get("/")
+        if h is None:
+            continue
+        target = str(h.get("Proxy") or h.get("Path") or h.get("Text") or h.get("Redirect") or "?").rstrip("/")
+        if target == ours:
+            return "ours", ""
+        found = target
+    if found:
+        return "conflict", found
+    if "443" in (conf.get("TCP") or {}) and not any(str(k).endswith(":443") for k in (conf.get("Web") or {})):
+        return "conflict", "a raw TCP forward on port 443"
+    return "free", ""
+
+
+def ensure(host):
+    os.makedirs(ROOT, mode=0o700, exist_ok=True)
+    try:
+        os.chmod(ROOT, 0o700)
+    except OSError:
+        pass
+    sweep()
+    kind, why = classify(serve_conf())
+    if kind == "funnel":
+        sys.exit("error: " + why + ". Turn it off (tailscale funnel reset); shared pages must stay inside the tailnet.")
+    if kind == "conflict":
+        print(f"stopped: the https port 443 root of this machine is already serving {why}. Nothing was changed. "
+              "Free that entry yourself, or share another way.", file=sys.stderr)
+        sys.exit(4)
+    if not up():
+        log = open(LOG, "ab")
+        srv = os.path.join(os.path.dirname(os.path.abspath(__file__)), "share_server.py")
+        args = [sys.executable, srv, str(PORT), ROOT] if os.path.exists(srv) else [sys.executable, "-c", SERVE, str(PORT), ROOT]
+        pr = subprocess.Popen(args, stdout=log, stderr=log, stdin=subprocess.DEVNULL, **detach_kw())
+        try:
+            with open(os.path.join(ROOT, PIDFILE), "w") as f:
+                f.write(str(pr.pid))
+        except OSError:
+            pass
+        for _ in range(20):
+            if up():
+                break
+            time.sleep(0.3)
+        if not up():
+            sys.exit("error: the local share server did not start (see " + LOG + ")")
+    if kind == "free":
+        r = run([TS, "serve", "--bg", "--https=443", f"http://127.0.0.1:{PORT}"])
+        if r.returncode:
+            sys.exit("error: tailscale serve failed: " + (r.stderr or r.stdout).strip())
+    return host
+
+
+def cmd_off():
+    """undo what we turned on: our serve entry (only if it is ours) and our local server (pid file)"""
+    kind = None
+    if TS:
+        try:
+            kind, why = classify(serve_conf())
+        except SystemExit as e:
+            print(e, file=sys.stderr)
+            kind = "unknown"
+    if kind == "ours":
+        r = run([TS, "serve", "--https=443", "off"])
+        print("tailscale serve entry removed" if not r.returncode else "could not remove the serve entry: " + (r.stderr or r.stdout).strip())
+    elif kind == "conflict":
+        print("port 443 root belongs to something else; left untouched")
+    else:
+        print("no serve entry of ours found")
+    pf = os.path.join(ROOT, PIDFILE)
+    try:
+        pid = int(open(pf).read().strip())
+        if up():
+            os.kill(pid, 15)
+            print("local share server stopped (pid %d)" % pid)
+        os.remove(pf)
+    except (OSError, ValueError):
+        print("no local server pid recorded" if not up() else "a server is listening on the port but was not started by this script; left running")
+
+
+def webp_side(folder, min_bytes=256_000):
+    """Next to each big PNG make a lossless WebP (<file>.png.webp); share_server.py sends it under the same URL.
+    Needs Pillow; silently skipped when Pillow is missing or the saving is under 10%."""
+    try:
+        from PIL import Image
+    except ImportError:
+        return
+    for d, _, fs in os.walk(folder):
+        for n in fs:
+            p = os.path.join(d, n)
+            if not n.lower().endswith(".png") or os.path.islink(p) or os.path.getsize(p) < min_bytes:
+                continue
+            try:
+                im = Image.open(p)
+                im.save(p + ".webp", "WEBP", lossless=True, exact=True, method=4)
+                if os.path.getsize(p + ".webp") > os.path.getsize(p) * 0.9:
+                    os.remove(p + ".webp")
+            except Exception:
+                try:
+                    os.remove(p + ".webp")
+                except OSError:
+                    pass
+
+
+def skip_hidden_and_links(d, names):
+    """copytree ignore: dotfiles/dot-folders (.git, .env, ...) and symlinks are not shared"""
+    return [n for n in names if n.startswith(".") or os.path.islink(os.path.join(d, n))]
+
+
+def check_source(src):
+    """only a page folder may be shared, never a repository root, the home folder or something above it"""
+    if not os.path.isdir(src):
+        return
+    real = os.path.realpath(src)
+    home = os.path.realpath(HOME)
+    if real == home or home.startswith(real.rstrip(os.sep) + os.sep) or real == os.path.dirname(real):
+        sys.exit("refused: that is your home folder (or above it). Share a page folder only.")
+    if os.path.exists(os.path.join(real, ".git")):
+        sys.exit("refused: the folder contains .git (a repository root). Share only the page folder.")
+    if not os.path.isfile(os.path.join(real, "index.html")):
+        sys.exit("refused: no index.html in the folder. Share only a finished page folder.")
+
+
+def cmd_rm(name):
+    if not NAME_RE.match(name or ""):
+        sys.exit("refused: --rm takes a shared folder name (letters, digits, - and _ only), not a path")
+    p = os.path.join(ROOT, name)
+    if os.path.islink(p) or os.path.dirname(os.path.realpath(p)) != os.path.realpath(ROOT):
+        sys.exit("refused: not a direct child of the share root")
+    if not os.path.isdir(p):
+        sys.exit("nothing to remove: " + name)
+    if not os.path.isfile(os.path.join(p, MARK)):
+        sys.exit("refused: that folder was not created by share-https (no " + MARK + " file)")
+    shutil.rmtree(p)
+    print("removed", name)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="share a page folder as an https link inside your tailnet")
+    ap.add_argument("src", nargs="?")
+    ap.add_argument("--name", default="s")
+    ap.add_argument("--min", type=float)
+    ap.add_argument("--ensure", action="store_true")
+    ap.add_argument("--rm")
+    ap.add_argument("--can", action="store_true")
+    ap.add_argument("--off", action="store_true")
+    a = ap.parse_args()
+    if a.rm is not None:
+        return cmd_rm(a.rm)
+    if a.off:
+        return cmd_off()
+    if a.min is not None and not (a.min >= 1):
+        sys.exit("refused: --min must be 1 or more (minutes)")
+    state, info = ts_state()
+    if a.can:
+        print({"ok": "ok: tailscale ready (" + info + ")", "none": "none: " + info, "broken": "broken: " + info}[state])
+        sys.exit({"ok": 0, "none": 3, "broken": 1}[state])
+    if state == "none":
+        print("not available: " + info + ". Use another way to share the page.", file=sys.stderr)
+        sys.exit(3)
+    if state == "broken":
+        print("error: tailscale is installed but not usable: " + info, file=sys.stderr)
+        sys.exit(1)
+    host = ensure(info)
+    if a.ensure or not a.src:
+        print(f"https://{host}/")
+        return
+    if not NAME_RE.match(a.name):
+        sys.exit("refused: --name may contain only letters, digits, - and _")
+    if not os.path.exists(a.src):
+        sys.exit("error: not found: " + a.src)
+    check_source(a.src)
+    tok = f"{a.name}-{secrets.token_hex(6)}"
+    dst = os.path.join(ROOT, tok)
+    if os.path.isdir(a.src):
+        shutil.copytree(a.src, dst, ignore=skip_hidden_and_links)
+    else:
+        base = os.path.basename(a.src)
+        if base.startswith(".") or os.path.islink(a.src):
+            sys.exit("refused: hidden files and links are not shared")
+        os.makedirs(dst)
+        shutil.copy2(a.src, os.path.join(dst, "index.html" if base.lower().endswith((".html", ".htm")) else base))
+    webp_side(dst)
+    now = time.time()
+    with open(os.path.join(dst, MARK), "w") as f:
+        f.write(str(now))  # age is measured from this, the folder mtime is copied from the source
+    url = f"https://{host}/{tok}/"
+    if not a.min or a.min > MAX_MIN:
+        if a.min:
+            print(f"warning: --min {a.min:g} is above the cap, using {MAX_MIN:g} minutes", file=sys.stderr)
+        a.min = MAX_MIN
+    with open(os.path.join(dst, EXPIRES), "w") as f:
+        f.write(str(now + a.min * 60))  # the server stops serving the folder after this; sweep() removes it
+    try:
+        os.chmod(dst, 0o700)
+    except OSError:
+        pass
+    # auto delete: the path travels as an argument, never inside the code string
+    code = "import sys,time,shutil;time.sleep(float(sys.argv[1]));shutil.rmtree(sys.argv[2],ignore_errors=True)"
+    subprocess.Popen([sys.executable, "-c", code, str(a.min * 60), dst], stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **detach_kw())
+    print(url, "| removed at", time.strftime("%H:%M", time.localtime(time.time() + a.min * 60)))
+
+
+if __name__ == "__main__":
+    main()
