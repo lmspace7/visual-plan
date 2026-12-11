@@ -187,8 +187,9 @@ def ensure(host):
 def pid_cmdline(pid):
     """command line of a process ('' if unknown)"""
     try:
-        if WIN:
-            out = run(["wmic", "process", "where", f"processid={pid}", "get", "commandline"]).stdout
+        if WIN:  # wmic is gone on current Windows; ask CIM through PowerShell (pid is an int, no injection)
+            out = run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                       f"(Get-CimInstance Win32_Process -Filter 'ProcessId={int(pid)}').CommandLine"]).stdout
         else:
             out = run(["ps", "-p", str(pid), "-o", "command="]).stdout
         return out or ""
